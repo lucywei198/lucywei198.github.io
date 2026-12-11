@@ -132,7 +132,7 @@
       x = e.clientX; y = e.clientY; c.classList.add('on');
       if (!run) { run = true; requestAnimationFrame(loop); }
       const t = e.target.closest && e.target.closest('[data-cur]');
-      if (t) { lab.textContent = t.dataset.cur; c.classList.add('big'); } else c.classList.remove('big');
+      if (t) { lab.textContent = t.dataset.cur; c.classList.add('grow'); } else c.classList.remove('grow');
     }, { passive: true });
     d.documentElement.addEventListener('mouseleave', () => c.classList.remove('on'));
   }
