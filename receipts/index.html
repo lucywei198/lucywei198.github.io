@@ -1,0 +1,855 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Night Receipts · Lucy Wei</title>
+<meta name="description" content="Every night prints its own receipt. A working tool from Night Signal, Lucy Wei's thesis.">
+<meta name="theme-color" content="#060606">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23050506'/%3E%3Cpath d='M22 15H15V49H22M42 15H49V49H42' fill='none' stroke='%23B8FF00' stroke-width='6'/%3E%3C/svg%3E">
+<style>html,body{margin:0;padding:0;background:#060606}img{max-width:100%}[hidden]:not([hidden=until-found i]){display:none!important}.lw-back{display:inline-flex;align-items:center;gap:6px;color:#b8ff00;font:600 11px/1 'IBM Plex Mono',ui-monospace,monospace;letter-spacing:.14em;text-transform:uppercase;text-decoration:none;padding:6px 0;margin-bottom:4px}.lw-back:hover{color:#f2f0ea}.lw-back:focus-visible{outline:2px solid #b8ff00;outline-offset:3px}</style>
+</head>
+<body>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,100..900&family=IBM+Plex+Mono:wght@400;500;700&display=swap">
+<style>
+/* Layout: controls on the left, a receipt printer on the right that feeds a live receipt; stacks (printer first) on phones */
+:root{
+  --bg:#060606; --panel:#101010; --field:#171717; --line:#2a2a28; --fg:#f5f2e8; --muted:#b0b0a8; --dim:#6b6b66;
+  --pink:#ff007a; --lime:#b8ff00;
+  --paper:#f4f3ee; --ink:#111111;
+  --display:'Archivo', 'Helvetica Neue', Arial, sans-serif;
+  --mono:'IBM Plex Mono', ui-monospace, Menlo, Consolas, monospace;
+  color-scheme:dark;
+}
+*{box-sizing:border-box}
+html,body{background:var(--bg);color:var(--fg)}
+body{font-family:var(--mono);font-size:13px;line-height:1.45}
+button,input,textarea,select{font:inherit;color:inherit}
+:focus-visible{outline:2px solid var(--lime);outline-offset:2px}
+
+.app{display:grid;grid-template-columns:minmax(0,440px) minmax(0,1fr);min-height:100vh;
+  padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}
+.controls{padding-block:28px 48px;padding-right:28px;border-right:1px solid var(--line);display:flex;flex-direction:column;gap:26px;min-width:0}
+.stage{position:sticky;top:0;height:100vh;overflow:auto;padding-block:28px 60px;padding-left:28px;display:flex;flex-direction:column;align-items:center;min-width:0}
+
+.brand{display:flex;flex-direction:column;gap:6px}
+.kick{font-size:11px;font-weight:700;letter-spacing:.14em;color:var(--pink);text-transform:uppercase}
+.brand h1{font-family:var(--display);font-weight:300;font-size:34px;line-height:1;letter-spacing:.01em;margin:0;text-transform:uppercase;text-wrap:balance}
+.brand p{margin:0;color:var(--muted);font-size:12px;max-width:44ch}
+
+section.grp{display:flex;flex-direction:column;gap:10px}
+section.import{border:1px solid var(--line);background:var(--panel);padding:14px}
+.grp>h2{margin:0;font-size:11px;font-weight:700;letter-spacing:.14em;color:var(--lime);text-transform:uppercase;display:flex;justify-content:space-between;gap:8px}
+.grp>h2 span{color:var(--dim);font-weight:500;letter-spacing:.08em}
+
+.genres{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}
+.gchip{position:relative;display:flex;flex-direction:column;align-items:flex-start;gap:8px;padding:10px 9px;border:1px solid var(--line);background:var(--panel);cursor:pointer;text-align:left;min-height:74px;transition:border-color .15s,background .15s}
+.gchip svg{width:22px;height:22px}
+.gchip b{font-size:9.5px;letter-spacing:.08em;font-weight:700;line-height:1.2}
+.gchip small{font-size:9px;color:var(--dim);letter-spacing:.04em}
+.gchip .sw{position:absolute;top:9px;right:9px;width:12px;height:16px;border:1px solid rgba(255,255,255,.25)}
+.gchip:hover{border-color:var(--muted)}
+.gchip[aria-pressed="true"]{border-color:var(--fg);background:#1d1d1b;box-shadow:inset 0 -3px 0 var(--pink)}
+.gnote{font-size:11px;color:var(--muted);margin:0}
+.gnote b{color:var(--fg);font-weight:700}
+
+.row{display:grid;gap:8px;grid-template-columns:repeat(var(--c,2),minmax(0,1fr))}
+label.f{display:flex;flex-direction:column;gap:5px;min-width:0}
+label.f>span{font-size:10px;letter-spacing:.12em;color:var(--muted);text-transform:uppercase}
+input[type=text],input[type=number],input[type=time],input[type=date],input[type=url],textarea{width:100%;background:var(--field);border:1px solid var(--line);padding:9px 10px;border-radius:0;font-size:13px;text-transform:uppercase}
+input[type=url],textarea.raw{text-transform:none;font-size:12px}
+textarea{resize:vertical;min-height:104px;line-height:1.5}
+textarea.raw{min-height:84px}
+input:focus,textarea:focus{border-color:var(--lime);outline:none}
+.hint{font-size:10.5px;color:var(--dim);margin:0}
+.found{font-size:11px;color:var(--fg);margin:0;border-left:2px solid var(--lime);padding-left:8px}
+.found.warn{border-color:var(--pink)}
+
+.toggle{display:flex;align-items:center;gap:10px;cursor:pointer;font-size:12px;letter-spacing:.06em}
+.toggle input{appearance:none;width:38px;height:20px;background:var(--field);border:1px solid var(--line);position:relative;cursor:pointer;flex:none}
+.toggle input::after{content:"";position:absolute;top:2px;left:2px;width:14px;height:14px;background:var(--dim);transition:transform .15s}
+.toggle input:checked{background:#1e2b00;border-color:var(--lime)}
+.toggle input:checked::after{transform:translateX(18px);background:var(--lime)}
+
+.btns{display:flex;flex-wrap:wrap;gap:8px}
+.btn{border:1px solid var(--line);background:var(--panel);padding:11px 14px;font-size:11px;font-weight:700;letter-spacing:.12em;text-transform:uppercase;cursor:pointer}
+.btn:hover{border-color:var(--fg)}
+.btn.lime{background:var(--lime);border-color:var(--lime);color:#060606}
+.btn.pink{background:var(--pink);border-color:var(--pink);color:#060606}
+
+.seg{display:inline-flex;border:1px solid var(--line)}
+.seg button{background:none;border:0;padding:7px 11px;font-size:10.5px;font-weight:700;letter-spacing:.1em;cursor:pointer;color:var(--muted)}
+.seg button[aria-pressed="true"]{background:var(--fg);color:#060606}
+
+/* scroll wheels */
+.f>.fl{font-size:10px;letter-spacing:.12em;color:var(--muted);text-transform:uppercase}
+div.f{display:flex;flex-direction:column;gap:5px;min-width:0}
+.wheel{--ih:36px;--wh:108px;position:relative;height:var(--wh);border:1px solid var(--line);background:var(--field);overflow:hidden;min-width:0}
+.wheel.sm{--ih:28px;--wh:84px}
+.wheel .wl{height:100%;overflow-y:scroll;scroll-snap-type:y mandatory;scrollbar-width:none;padding-block:calc((var(--wh) - var(--ih))/2);overscroll-behavior:contain;outline:none}
+.wheel .wl::-webkit-scrollbar{display:none}
+.wheel .it{height:var(--ih);display:flex;align-items:center;justify-content:center;scroll-snap-align:center;font-size:14px;color:var(--dim);font-variant-numeric:tabular-nums;cursor:pointer;user-select:none}
+.wheel.sm .it{font-size:12.5px}
+.wheel .it.on{color:var(--fg);font-weight:700;font-size:19px}
+.wheel.sm .it.on{font-size:15px}
+.wheel::before{content:"";position:absolute;left:0;right:0;top:calc((var(--wh) - var(--ih))/2);height:var(--ih);border-block:1px solid var(--lime);pointer-events:none;opacity:.55}
+.wheel::after{content:"";position:absolute;inset:0;pointer-events:none;background:linear-gradient(var(--field),transparent 34%,transparent 66%,var(--field))}
+.wheel:focus-within{border-color:var(--lime)}
+.wheel .unit{position:absolute;right:8px;top:50%;transform:translateY(-50%);font-size:9px;letter-spacing:.12em;color:var(--lime);pointer-events:none;z-index:1}
+.tw{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);align-items:center;gap:4px}
+.tw>b{color:var(--dim)}
+.lurows{display:flex;flex-direction:column;gap:6px}
+.lurow{display:grid;grid-template-columns:52px 52px minmax(0,1fr) 34px;gap:4px;align-items:center}
+.lurow input{height:84px}
+.lurow .x{height:84px;border:1px solid var(--line);background:var(--panel);cursor:pointer;color:var(--muted);font-size:15px}
+.lurow .x:hover{border-color:var(--pink);color:var(--pink)}
+
+/* printer */
+.stagebar{width:100%;max-width:560px;display:flex;justify-content:center;align-items:center;gap:10px;margin-bottom:18px;flex-wrap:wrap}
+.printer{position:relative;z-index:2;width:min(100%,var(--printerw,420px));height:46px;background:linear-gradient(#232322,#151514);border:1px solid #333331;border-radius:12px 12px 6px 6px;display:flex;align-items:center;justify-content:space-between;padding:0 16px;box-shadow:0 14px 30px rgba(0,0,0,.6)}
+.printer::after{content:"";position:absolute;left:18px;right:18px;bottom:-3px;height:6px;background:#050505;border-radius:3px}
+.printer .lbl{font-size:9.5px;letter-spacing:.16em;color:var(--dim)}
+.led{display:flex;align-items:center;gap:7px;font-size:9.5px;letter-spacing:.14em;color:var(--lime)}
+.led i{width:7px;height:7px;border-radius:50%;background:var(--lime);box-shadow:0 0 8px var(--lime)}
+.led.busy{color:var(--pink)} .led.busy i{background:var(--pink);box-shadow:0 0 8px var(--pink)}
+.feed{flex:none;position:relative;z-index:1;margin-top:-2px;overflow:hidden;padding:0 30px 40px;display:flex;justify-content:center;max-width:100%}
+.papernote{margin-top:2px;font-size:10.5px;color:var(--muted);text-align:center;max-width:46ch}
+.papernote b{color:var(--fg)}
+.printnote{margin-top:6px;font-size:10.5px;color:var(--dim);max-width:46ch;text-align:center}
+
+/* ============ RECEIPT ============ */
+.paper{--pw:72mm;--fs:2.55mm;background:var(--paper);color:var(--ink);width:calc(var(--pw) + 8mm);padding:5mm 4mm 2mm;position:relative;
+  box-shadow:0 18px 40px rgba(0,0,0,.55),0 2px 0 rgba(0,0,0,.2);
+  -webkit-print-color-adjust:exact;print-color-adjust:exact;transform-origin:top center}
+.paper.w58{--pw:48mm;--fs:2.2mm}
+.paper.feeding{animation:feed 1.2s steps(16,end) both}
+@keyframes feed{from{transform:translateY(-100%)}to{transform:none}}
+@media (prefers-reduced-motion:reduce){.paper.feeding{animation:none}}
+.tear{position:absolute;left:0;right:0;bottom:-3mm;width:100%;height:3mm;display:block}
+
+.r{width:var(--pw);font-family:var(--mono);font-size:var(--fs);line-height:1.35;color:var(--ink);text-transform:uppercase;display:flex;flex-direction:column;gap:2.2mm}
+.r svg{display:block;width:100%;height:auto;overflow:visible}
+.r .top{display:flex;justify-content:space-between;align-items:baseline;font-weight:700;letter-spacing:.18em;font-size:calc(var(--fs)*1.25)}
+.r .top span:last-child{font-weight:500;letter-spacing:.06em;font-size:var(--fs)}
+.r .sub{display:flex;justify-content:space-between;font-size:calc(var(--fs)*.88);letter-spacing:.1em;margin-top:-1.4mm}
+.r .blk{display:flex;flex-direction:column;gap:1.4mm}
+.r .ev{font-family:var(--display);margin:0;line-height:.92;color:var(--ink);overflow-wrap:anywhere}
+.r .ev.inv{background:var(--ink);color:var(--paper);padding:1.6mm 1.6mm 1.2mm}
+.r .ev .gl{position:relative;display:inline-block}
+.r .gline{display:flex;align-items:center;gap:1.6mm;font-weight:700;letter-spacing:.1em}
+.r .gline svg{width:4.2mm;height:4.2mm;flex:none}
+.r .tag{font-size:calc(var(--fs)*.9);letter-spacing:.04em}
+.r .h{font-weight:700;letter-spacing:.14em;font-size:calc(var(--fs)*.95)}
+.r dl{margin:0;display:grid;grid-template-columns:auto 1fr;column-gap:3mm;row-gap:.6mm}
+.r dt{letter-spacing:.06em}
+.r dd{margin:0;text-align:right;font-weight:500;font-variant-numeric:tabular-nums}
+.r .lines{display:flex;flex-direction:column;gap:.5mm;font-variant-numeric:tabular-nums}
+.r ul{list-style:none;margin:0;padding:0;display:grid;gap:.7mm}
+.r li{display:grid;grid-template-columns:11mm 1fr;gap:1mm;font-variant-numeric:tabular-nums}
+.r li b{font-weight:700}
+.r .inline{font-weight:700;line-height:1.55;letter-spacing:.04em}
+.r .inline span{font-weight:400}
+.r .boxed{display:flex;flex-wrap:wrap;gap:1.2mm}
+.r .boxed div{border:.3mm solid var(--ink);padding:.9mm 1.3mm;display:flex;flex-direction:column;gap:.2mm;font-variant-numeric:tabular-nums}
+.r .boxed div b{font-weight:700}
+.r .stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:1.6mm 2mm}
+.paper.w58 .r .stats{grid-template-columns:repeat(2,minmax(0,1fr))}
+.r .stats div{display:flex;flex-direction:column;gap:.2mm}
+.r .stats small{font-size:calc(var(--fs)*.8);letter-spacing:.06em}
+.r .stats b{font-family:var(--display);font-weight:500;font-size:calc(var(--fs)*1.9);line-height:1;font-variant-numeric:tabular-nums;letter-spacing:-.01em}
+.r .big{display:flex;flex-direction:column;gap:.6mm}
+.r .big b{font-family:var(--display);font-weight:800;font-stretch:70%;font-size:calc(var(--fs)*7);line-height:.85;letter-spacing:-.02em;font-variant-numeric:tabular-nums}
+.r .big small{letter-spacing:.1em;font-weight:700}
+.r .big .rest{font-size:calc(var(--fs)*.92);letter-spacing:.05em;line-height:1.5}
+.r .peak{display:flex;flex-direction:column;gap:.4mm;font-weight:700;letter-spacing:.06em}
+.r .peak span:last-child{font-weight:400}
+.r .energy{border:.3mm solid var(--ink);padding:1.6mm;display:flex;flex-direction:column;gap:1mm}
+.r .energy .er{display:flex;align-items:baseline;justify-content:space-between;gap:2mm}
+.r .energy b{font-family:var(--display);font-weight:600;font-size:calc(var(--fs)*3.2);line-height:.9;font-variant-numeric:tabular-nums}
+.r .energy small{font-size:calc(var(--fs)*.8);letter-spacing:.06em;line-height:1.4}
+.r .code{display:grid;grid-template-columns:22mm 1fr;gap:3mm;align-items:center}
+.paper.w58 .r .code{grid-template-columns:18mm 1fr}
+.r .code div{font-size:calc(var(--fs)*.85);letter-spacing:.06em;line-height:1.5}
+.r .foot{text-align:center;font-weight:700;letter-spacing:.12em;line-height:1.5}
+.r .fine{text-align:center;font-size:calc(var(--fs)*.75);letter-spacing:.1em}
+/* alignment variants */
+.r.al-center .blk,.r.al-center .h,.r.al-center .tag{text-align:center;align-items:center}
+.r.al-center .gline{justify-content:center}
+.r.al-center .lines{align-items:center;text-align:center}
+.r.al-center .boxed{justify-content:center}
+.r.al-right .blk,.r.al-right .h,.r.al-right .tag{text-align:right;align-items:flex-end}
+.r.al-right .gline{justify-content:flex-end}
+.r.al-right li{grid-template-columns:1fr 11mm}
+.r.al-right li b{order:-1}
+.r.al-right .lines{align-items:flex-end;text-align:right}
+
+@media (max-width:900px){
+  .app{grid-template-columns:minmax(0,1fr)}
+  .stage{position:static;height:auto;order:-1;padding-left:0;padding-block:20px 8px;border-bottom:1px solid var(--line)}
+  .controls{padding-right:0;border-right:0}
+  .genres{grid-template-columns:repeat(3,minmax(0,1fr))}
+}
+@media print{
+  @page{margin:0}
+  html,body{background:#fff!important}
+  .controls,.stagebar,.printer,.printnote,.papernote{display:none!important}
+  .app{display:block;padding:0}
+  .stage{position:static;height:auto;overflow:visible;padding:0;display:block}
+  .feed{padding:0;overflow:visible;display:block}
+  .paper{zoom:1!important;box-shadow:none;width:var(--pw);padding:2mm 0 6mm;animation:none!important;transform:none!important}
+  .tear{display:none}
+}
+</style>
+
+<div class="app">
+  <aside class="controls" aria-label="Receipt settings">
+    <div class="brand">
+    <a class="lw-back" href="../work/night-signal.html">&larr; Lucy Wei &middot; Night Signal</a>
+      <span class="kick">Night Signal / Evidence, not footage</span>
+      <h1>Night Receipts</h1>
+      <p>Every night prints its own receipt. Each genre has its own paper colour and layout. Paste an event link, or fill the night in by hand.</p>
+    </div>
+
+    <section class="grp import">
+      <h2>Import an event <span>DICE · RA · any page</span></h2>
+      <label class="f"><span>Event link</span><input type="url" id="f-link" placeholder="https://dice.fm/event/..." spellcheck="false"></label>
+      <label class="f"><span>Event page text (optional, adds lineup + genre)</span><textarea class="raw" id="f-paste" spellcheck="false" placeholder="On the event page: select all, copy, paste here"></textarea></label>
+      <div class="btns"><button class="btn lime" id="b-import" type="button">Make receipt from event</button></div>
+      <p class="found" id="found" hidden></p>
+      <p class="hint">This page can't open other websites, so the link gives the name, date and venue, and the pasted text gives the lineup and genre. Room numbers are simulated for the genre.</p>
+    </section>
+
+    <section class="grp">
+      <h2>The sound of the night <span>11 papers</span></h2>
+      <div class="genres" id="genres" role="group" aria-label="Genre"></div>
+      <p class="gnote" id="gnote"></p>
+    </section>
+
+    <section class="grp">
+      <h2>The event</h2>
+      <label class="f"><span>Event name</span><input type="text" id="f-event" maxlength="40"></label>
+      <div class="row">
+        <label class="f"><span>Venue / room</span><input type="text" id="f-room" maxlength="22"></label>
+        <label class="f"><span>City</span><input type="text" id="f-city" maxlength="22"></label>
+      </div>
+      <label class="f"><span>Date</span><input type="date" id="f-date"></label>
+    </section>
+
+    <section class="grp">
+      <h2>Lineup <span>scroll to set the time</span></h2>
+      <div class="lurows" id="lu-rows"></div>
+      <div class="btns"><button class="btn" id="b-addset" type="button">+ Add a set</button></div>
+      <p class="hint">Set changes are marked on the chart with the DJ's name.</p>
+    </section>
+
+    <section class="grp">
+      <h2>Your night <span>scroll</span></h2>
+      <div class="row">
+        <div class="f"><span class="fl">In</span><div class="tw"><div id="w-tin-h"></div><b>:</b><div id="w-tin-m"></div></div></div>
+        <div class="f"><span class="fl">Out</span><div class="tw"><div id="w-tout-h"></div><b>:</b><div id="w-tout-m"></div></div></div>
+      </div>
+    </section>
+
+    <section class="grp">
+      <h2>The room <span>from the sensors · scroll</span></h2>
+      <div class="row">
+        <div class="f"><span class="fl">BPM avg</span><div id="w-bpmAvg"></div></div>
+        <div class="f"><span class="fl">BPM peak</span><div id="w-bpmPeak"></div></div>
+      </div>
+      <div class="row">
+        <div class="f"><span class="fl">Temperature peak</span><div id="w-tempPeak"></div></div>
+        <div class="f"><span class="fl">Sound peak</span><div id="w-dbPeak"></div></div>
+      </div>
+      <div class="row">
+        <div class="f"><span class="fl">People at peak</span><div id="w-crowdPeak"></div></div>
+        <div class="f"><span class="fl">Capacity</span><div id="w-capacity"></div></div>
+      </div>
+    </section>
+
+    <section class="grp">
+      <h2>Your watch <span>optional</span></h2>
+      <label class="toggle"><input type="checkbox" id="f-watch"> Rave Cardio connected</label>
+      <div class="row" style="--c:3" id="watchrow">
+        <div class="f"><span class="fl">Heart avg</span><div id="w-hrAvg"></div></div>
+        <div class="f"><span class="fl">Heart peak</span><div id="w-hrPeak"></div></div>
+        <div class="f"><span class="fl">Kcal</span><div id="w-kcal"></div></div>
+      </div>
+      <p class="hint">Heart data only comes from your own watch. Without one, the receipt prints the room's energy in its place.</p>
+    </section>
+
+    <section class="grp">
+      <h2>Make it</h2>
+      <div class="btns">
+        <button class="btn lime" id="b-sim" type="button">Simulate a night</button>
+        <button class="btn" id="b-reset" type="button">Reset example</button>
+      </div>
+      <p class="hint">Simulate fills the room numbers with a believable night for the chosen genre. All numbers are examples until real sensors are connected.</p>
+    </section>
+  </aside>
+
+  <main class="stage" id="stage">
+    <div class="stagebar">
+      <div class="seg" role="group" aria-label="Paper width">
+        <button type="button" id="p80" aria-pressed="true">80 MM</button>
+        <button type="button" id="p58" aria-pressed="false">58 MM</button>
+      </div>
+      <div class="seg" role="group" aria-label="Printer">
+        <button type="button" id="pmT" aria-pressed="true">THERMAL</button>
+        <button type="button" id="pmC" aria-pressed="false">COLOUR</button>
+      </div>
+      <button class="btn pink" id="b-print" type="button" hidden>Print receipt</button>
+    </div>
+    <div class="printer" id="printer"><span class="lbl">NIGHT SIGNAL / EXIT PRINTER</span><span class="led" id="led"><i></i>READY</span></div>
+    <div class="feed"><div class="paper" id="paper"></div></div>
+    <p class="papernote" id="papernote"></p>
+    <p class="printnote" id="printnote" hidden>Printing works when this page is opened as a file in Chrome: press Print receipt, choose your printer and paper, and set margins to none.</p>
+  </main>
+</div>
+
+<script>
+(function(){
+/* ---------- genres: the brand's 11 sound icons, each with its own paper, palette and layout ---------- */
+const CLASSIC=['title','meta','lineup','chart','stats','heart','code','foot'];
+const GENRES=[
+ {id:'ambient',name:'AMBIENT',bpm:[60,90],db:[78,90],temp:[21,24],crowd:.5,peak:.5,spread:.32,line:'ONE SLOW WAVE. NO KICK.',
+  pal:{paper:'#E7E4F6',ink:'#23205C',roll:'LAVENDER'},
+  st:{wdth:125,wght:200,size:5.2,align:'center',track:.22,header:'wave',chart:'area',dens:1.35,div:'wave'},
+  lay:{align:'center',meta:'lines',lineup:'inline',stats:'list',order:['title','meta','chart','lineup','stats','heart','code','foot']},
+  style:'Lavender paper. Airy and centered, the night drawn as one soft wave.'},
+ {id:'deephouse',name:'DEEP HOUSE',bpm:[118,122],db:[90,97],temp:[23,27],crowd:.75,peak:.62,spread:.26,line:'FOUR SOFT, LOW BEATS.',
+  pal:{paper:'#D8E8F3',ink:'#0B2944',roll:'SKY BLUE'},
+  st:{wdth:112,wght:300,size:5.6,align:'left',track:.06,header:'icons',chart:'squares',dens:1.15,div:'squares'},
+  lay:{align:'left',meta:'table',lineup:'list',stats:'grid',order:CLASSIC},
+  style:'Sky blue paper. Light type, rows of small soft squares.'},
+ {id:'house',name:'HOUSE',bpm:[120,126],db:[94,100],temp:[24,28],crowd:.85,peak:.58,spread:.25,line:'FOUR ON THE FLOOR. STEADY, LIKE A HOME.',
+  pal:{paper:'#FFE7A0',ink:'#3B2500',roll:'YELLOW'},
+  st:{wdth:100,wght:650,size:6.2,align:'left',track:0,header:'icons',chart:'blocks',dens:1,div:'blocks'},
+  lay:{align:'left',meta:'table',lineup:'boxed',stats:'grid',order:CLASSIC},
+  style:'Yellow paper. Even blocks on a grid, DJs in boxes.'},
+ {id:'disco',name:'DISCO',bpm:[115,125],db:[92,99],temp:[24,28],crowd:.85,peak:.55,spread:.27,line:'THE OFF-BEAT HI-HAT: UP, DOWN, UP, DOWN.',
+  pal:{paper:'#FFD0E4',ink:'#57002D',roll:'PINK'},
+  st:{wdth:118,wght:500,size:5.8,align:'center',track:.1,header:'icons',chart:'dots',dens:1.05,div:'dots'},
+  lay:{align:'center',meta:'lines',lineup:'inline',stats:'big',order:['title','lineup','meta','chart','stats','heart','code','foot']},
+  style:'Pink paper. Wide and centered, the lineup up top, dots on the off-beat.'},
+ {id:'indie',name:'INDIE DANCE',bpm:[110,125],db:[92,99],temp:[23,27],crowd:.8,peak:.6,spread:.27,line:'A ROCK RHYTHM CLIMBING UP.',
+  pal:{paper:'#FFD6B0',ink:'#4A1B00',roll:'PEACH'},
+  st:{wdth:88,wght:600,size:6.2,align:'left',track:0,header:'icons',chart:'steps',dens:1,div:'steps'},
+  lay:{align:'left',meta:'table',lineup:'list',stats:'list',order:['title','chart','meta','lineup','stats','heart','code','foot']},
+  style:'Peach paper. The chart comes first and climbs in steps.'},
+ {id:'global',name:'GLOBAL',bpm:[100,125],db:[90,98],temp:[24,28],crowd:.8,peak:.55,spread:.3,line:'THREE AGAINST FOUR. POLYRHYTHM.',
+  pal:{paper:'#D8EFCF',ink:'#10351A',roll:'GREEN'},
+  st:{wdth:106,wght:400,size:5.8,align:'center',track:.08,header:'icons',chart:'radial',dens:1,div:'circles'},
+  lay:{align:'center',meta:'lines',lineup:'list',stats:'grid',order:CLASSIC},
+  style:'Green paper. The night drawn as an open ring, like the logo.'},
+ {id:'electro',name:'ELECTRO',bpm:[125,135],db:[95,102],temp:[24,28],crowd:.8,peak:.52,spread:.22,line:'A BROKEN KICK. BEATS LAND OFF THE GRID.',
+  pal:{paper:'#CFF4F0',ink:'#003A38',roll:'AQUA'},
+  st:{wdth:75,wght:700,size:6.6,align:'left',track:.02,header:'icons',chart:'broken',dens:1,div:'broken',glitch:true},
+  lay:{align:'left',meta:'table',lineup:'list',stats:'grid',order:CLASSIC},
+  style:'Aqua paper. Letters and bars land slightly off the grid.'},
+ {id:'techno',name:'TECHNO',bpm:[128,140],db:[98,104],temp:[25,30],crowd:.9,peak:.55,spread:.2,line:'FOUR TALL KICKS, HATS IN BETWEEN. DRIVING.',
+  pal:{paper:'#F4F3EE',ink:'#111111',roll:'WHITE'},
+  st:{wdth:62,wght:800,size:7.6,align:'left',track:-.01,header:'dark',chart:'kicks',dens:.95,div:'ticks'},
+  lay:{align:'left',meta:'table',lineup:'list',stats:'big',order:['title','chart','lineup','meta','stats','heart','code','foot']},
+  style:'Plain white paper, black and condensed. The night comes first.'},
+ {id:'hardtechno',name:'HARD TECHNO',bpm:[145,165],db:[100,107],temp:[26,32],crowd:.95,peak:.45,spread:.2,line:'SHARP SAW TEETH. NO REST.',
+  pal:{paper:'#FF007A',ink:'#0A0A0A',roll:'SIGNAL PINK'},
+  st:{wdth:62,wght:900,size:8.6,align:'left',track:-.01,header:'saw',chart:'saw',dens:.9,div:'saw',inv:true},
+  lay:{align:'left',meta:'table',lineup:'boxed',stats:'big',order:['title','chart','stats','lineup','meta','heart','code','foot']},
+  style:'Signal pink paper. Inverted title, saw teeth, the peak BPM huge.'},
+ {id:'bass',name:'BASS',bpm:[130,150],db:[100,108],temp:[25,30],crowd:.85,peak:.6,spread:.24,line:'WEIGHT AT THE BOTTOM.',
+  pal:{paper:'#B8FF00',ink:'#0A0A0A',roll:'LIVE LIME'},
+  st:{wdth:125,wght:900,size:6.4,align:'center',track:0,header:'half',chart:'heavy',dens:1,div:'heavy'},
+  lay:{align:'center',meta:'lines',lineup:'inline',stats:'big',order:CLASSIC},
+  style:'Lime paper. Wide, heavy and centered, solid black mass.'},
+ {id:'dnb',name:'DRUM & BASS',bpm:[170,176],db:[99,106],temp:[25,30],crowd:.9,peak:.5,spread:.22,line:'TWO HEAVY HITS UNDER FAST BROKEN HATS.',
+  pal:{paper:'#FF6A2B',ink:'#0A0A0A',roll:'ORANGE'},
+  st:{wdth:70,wght:800,size:7,align:'right',track:0,header:'dnb',chart:'fast',dens:.75,div:'dotted',step:5},
+  lay:{align:'right',meta:'table',lineup:'list',stats:'list',order:CLASSIC},
+  style:'Orange paper. Right-aligned, twice the rows, fast and thin.'}
+];
+const GM=Object.fromEntries(GENRES.map(g=>[g.id,g]));
+
+/* icon drawn in a 24-unit box */
+function iconInner(id,c){
+  const r=(x,y,w,h)=>`<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="${c}"/>`;
+  switch(id){
+    case 'ambient': return `<path d="M2 12 C5 3.5 9 3.5 12 12 S19 20.5 22 12" fill="none" stroke="${c}" stroke-width="2.4" stroke-linecap="round"/>`;
+    case 'deephouse': return r(2,14,3.6,3.6)+r(7.5,14,3.6,3.6)+r(13,14,3.6,3.6)+r(18.4,14,3.6,3.6);
+    case 'house': return r(3,3,8,8)+r(13,3,8,8)+r(3,13,8,8)+r(13,13,8,8);
+    case 'disco': return r(3,5,4.2,4.2)+r(12.5,5,4.2,4.2)+r(7.8,14.5,4.2,4.2)+r(17,14.5,4.2,4.2);
+    case 'indie': return `<path d="M3 20.5 H8 V15.5 H13 V10.5 H18 V5.5 H21.5" fill="none" stroke="${c}" stroke-width="2.4"/>`;
+    case 'global': return `<circle cx="12" cy="12" r="7.5" fill="none" stroke="${c}" stroke-width="2"/><circle cx="12" cy="4.5" r="2.4" fill="${c}"/><circle cx="18.5" cy="15.75" r="2.4" fill="${c}"/><circle cx="5.5" cy="15.75" r="2.4" fill="${c}"/>`;
+    case 'electro': return r(2.5,4,3.2,16)+r(8,12,3.2,8)+r(13.5,6,3.2,14)+r(19,15,3.2,5);
+    case 'techno': return r(2,4,3.2,16)+r(8,4,3.2,16)+r(14,4,3.2,16)+r(20,4,3.2,16)+r(6,9,1,11)+r(12,9,1,11)+r(18,9,1,11);
+    case 'hardtechno': return [0,1,2,3].map(i=>{const x=1.5+i*5.2;return `<polygon points="${x},20 ${x+4.2},4 ${x+6.4},4 ${x+2.2},20" fill="${c}"/>`}).join('');
+    case 'bass': return `<path d="M3 19 A9 9 0 0 1 21 19 Z" fill="${c}"/>`;
+    case 'dnb': return [0,1,2,3,4,5,6].map(i=>r(2+i*3,3.5,1.7,1.7)).join('')+r(5,10,4.4,10)+r(15,10,4.4,10);
+  }
+  return '';
+}
+const iconSVG=(id,c='currentColor')=>`<svg viewBox="0 0 24 24" aria-hidden="true">${iconInner(id,c)}</svg>`;
+const iconAt=(id,x,y,s,c)=>`<g transform="translate(${x.toFixed(2)} ${y.toFixed(2)}) scale(${(s/24).toFixed(4)})">${iconInner(id,c)}</g>`;
+
+/* ---------- helpers ---------- */
+let INK='#111111', PAPER='#f4f3ee';
+const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+const bell=(t,m,s)=>Math.exp(-((t-m)**2)/(2*s*s));
+function hash(str){let h=2166136261;for(let i=0;i<str.length;i++){h^=str.charCodeAt(i);h=Math.imul(h,16777619)}return h>>>0}
+function rng(seed){return function(){seed|=0;seed=seed+0x6D2B79F5|0;let t=Math.imul(seed^seed>>>15,1|seed);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296}}
+function smooth(a,k){return a.map((_,i)=>{let s=0,n=0;for(let j=-k;j<=k;j++){if(a[i+j]!==undefined){s+=a[i+j];n++}}return s/n})}
+const toMin=s=>{const m=/^(\d{1,2}):(\d{2})/.exec(s||'');return m?(+m[1])*60+(+m[2]):0};
+const fmt=m=>{m=((Math.round(m)%1440)+1440)%1440;return String(Math.floor(m/60)).padStart(2,'0')+':'+String(m%60).padStart(2,'0')};
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const BAYER=[0,8,2,10,12,4,14,6,3,11,1,9,15,7,13,5].map(v=>(v+.5)/16);
+const mean=a=>a.reduce((s,v)=>s+v,0)/a.length;
+const MONTHS=['jan','feb','mar','apr','may','jun','jul','aug','sep','oct','nov','dec'];
+
+/* ---------- state ---------- */
+const EXAMPLE={genre:'techno',event:'SIGNAL 07',room:'ROOM 7F',city:'BROOKLYN, NY',date:'2026-10-24',
+  lineup:'23:00 DJ ONE\n00:30 DJ TWO\n02:00 DJ THREE B2B DJ FOUR\n04:00 DJ FIVE (CLOSING)',
+  tin:'23:41',tout:'04:58',bpmAvg:134,bpmPeak:140,tempPeak:29,dbPeak:102,crowdPeak:312,capacity:400,
+  watch:true,hrAvg:131,hrPeak:168,kcal:1450,paper:80,pm:'thermal',seed:7};
+let S=Object.assign({},EXAMPLE);
+try{const saved=JSON.parse(localStorage.getItem('ns-receipt-2')||'null'); if(saved&&GM[saved.genre]) S=Object.assign({},EXAMPLE,saved);}catch(e){}
+const save=()=>{try{localStorage.setItem('ns-receipt-2',JSON.stringify(S))}catch(e){}};
+const FIELDS=['event','room','city','date'];
+const NUM=new Set(['bpmAvg','bpmPeak','tempPeak','dbPeak','crowdPeak','capacity','hrAvg','hrPeak','kcal']);
+
+/* ---------- the night as data ---------- */
+function parseLineup(txt,tin){
+  return txt.split('\n').map(l=>l.trim()).filter(Boolean).map(l=>{const m=/^(\d{1,2}):(\d{2})\s+(.+)$/.exec(l);if(!m)return null;
+    let t=(+m[1])*60+(+m[2]); if(t<tin-360) t+=1440; return {t,name:m[3].toUpperCase().slice(0,30)}}).filter(Boolean).sort((a,b)=>a.t-b.t);
+}
+function build(s){
+  const g=GM[s.genre], step=g.st.step||10;
+  const tin=toMin(s.tin); let tout=toMin(s.tout); if(tout<=tin) tout+=1440;
+  const dur=Math.max(30,tout-tin), N=Math.max(6,Math.round(dur/step)+1);
+  const R=rng(hash(s.event+'|'+s.date+'|'+s.genre+'|'+s.seed));
+  const nz=smooth(Array.from({length:N},()=>R()-.5),2);
+  const nz2=smooth(Array.from({length:N},()=>R()-.5),1);
+  const sets=parseLineup(s.lineup,tin);
+  const times=Array.from({length:N},(_,i)=>tin+i*(dur/(N-1)));
+  let crowdN=times.map((_,i)=>{const t=i/(N-1);return clamp(.1+.9*bell(t,g.peak,g.spread)+.25*Math.min(1,t*3)*(1-t)+nz[i]*.3,.03,3)});
+  const cm=Math.max(...crowdN); crowdN=crowdN.map(v=>v/cm);
+  const full=clamp((+s.crowdPeak||1)/(+s.capacity||1),.05,1);
+  const crowd=crowdN.map(v=>v*full);
+  let heat=[]; crowdN.forEach((v,i)=>heat.push(i?heat[i-1]*.72+v*.28:v*.45)); const hm=Math.max(...heat); heat=heat.map(v=>v/hm);
+  const tempLo=Math.min(g.temp[0],(+s.tempPeak||28)-5); const tempC=heat.map(v=>tempLo+((+s.tempPeak||28)-tempLo)*v);
+  const setIdx=t=>{let k=-1;sets.forEach((x,j)=>{if(t>=x.t)k=j});return k};
+  let shape=times.map((tm,i)=>{const t=i/(N-1);const base=t<g.peak?Math.pow(t/g.peak,.7):1-.3*Math.pow((t-g.peak)/(1-g.peak),1.2);const k=setIdx(tm);return clamp(base+(k>=0?((k%2)?.035:-.02):0)+nz2[i]*.03,0,2)});
+  const sm=Math.max(...shape); shape=shape.map(v=>v/sm);
+  const bp=+s.bpmPeak||g.bpm[1]; const bLo=Math.min(g.bpm[0],bp-6);
+  const bpm=shape.map(v=>Math.round(bLo+(bp-bLo)*v));
+  const dbp=+s.dbPeak||100; let db=crowdN.map((v,i)=>.5*v+.5*shape[i]); const dm=Math.max(...db); db=db.map(v=>dbp-14+14*v/dm);
+  const hp=+s.hrPeak||160; let hr=crowdN.map((v,i)=>.55*v+.45*shape[i]+nz[i]*.12); const hrm=Math.max(...hr); hr=hr.map(v=>Math.round(84+(hp-84)*clamp(v/hrm,0,1)));
+  const energy=crowdN.map((v,i)=>.45*v+.3*shape[i]+.25*(db[i]-(dbp-14))/14);
+  let pk=0,best=-1; energy.forEach((v,i)=>{if(v>best){best=v;pk=i}});
+  const sorted=[...energy].sort((a,b)=>b-a); const top=sorted.slice(0,Math.max(1,Math.round(N/4)));
+  const score=Math.round(clamp(mean(top)*full*100+ (bp-90)*.12,1,100));
+  const pkSet=setIdx(times[pk]);
+  return {g,N,step,tin,tout,dur,times,crowd,crowdN,heat,tempC,bpm,db,hr,energy,score,pk,sets,pkSet,full};
+}
+
+/* ---------- receipt drawing ---------- */
+function header(g,W){
+  const t=g.st.header, h=9;
+  if(t==='wave'){let d='';for(let x=0;x<=W;x+=.5){const y=4.5+2.6*Math.sin(x/W*Math.PI*4);d+=(x?' L':'M')+x.toFixed(1)+' '+y.toFixed(2)}
+    let d2='';for(let x=0;x<=W;x+=.5){const y=4.5+1.2*Math.sin(x/W*Math.PI*4+1.2);d2+=(x?' L':'M')+x.toFixed(1)+' '+y.toFixed(2)}
+    return `<svg viewBox="0 0 ${W} ${h}"><path d="${d}" fill="none" stroke="${INK}" stroke-width=".45"/><path d="${d2}" fill="none" stroke="${INK}" stroke-width=".2"/></svg>`;}
+  if(t==='dark'||t==='icons'){const dark=t==='dark';const s=dark?5:4.6, n=Math.floor(W/(s+2.6)), gap=(W-n*s)/(n-1);let o='';
+    for(let i=0;i<n;i++){const jit=g.st.glitch?((i*37)%5-2)*.35:0;o+=iconAt(g.id,i*(s+gap),(h-s)/2+jit,s,dark?PAPER:INK)}
+    return `<svg viewBox="0 0 ${W} ${h}">${dark?`<rect width="${W}" height="${h}" fill="${INK}"/>`:`<rect y="0" width="${W}" height=".3" fill="${INK}"/><rect y="${h-.3}" width="${W}" height=".3" fill="${INK}"/>`}<g>${o}</g></svg>`;}
+  if(t==='saw'){let p='';const tw=3.2;for(let x=-tw;x<W+tw;x+=tw){p+=`<polygon points="${x.toFixed(2)},${h} ${(x+tw*.78).toFixed(2)},0 ${(x+tw).toFixed(2)},0 ${(x+tw*.22).toFixed(2)},${h}" fill="${PAPER}"/>`}
+    return `<svg viewBox="0 0 ${W} ${h+3}"><rect width="${W}" height="${h+3}" fill="${INK}"/><g transform="translate(0 1.5)">${p}</g><rect y="0" width="${W}" height="1.5" fill="${INK}"/><rect y="${h+1.5}" width="${W}" height="1.5" fill="${INK}"/></svg>`;}
+  if(t==='half'){const rr=h*1.15;return `<svg viewBox="0 0 ${W} ${h+2}"><path d="M${W/2-rr} ${h+.6} A${rr} ${rr} 0 0 1 ${W/2+rr} ${h+.6} Z" fill="${INK}"/><rect y="${h+.6}" width="${W}" height="1.4" fill="${INK}"/></svg>`;}
+  if(t==='dnb'){let o='';for(let x=0;x<W;x+=1.6)o+=`<rect x="${x.toFixed(1)}" y=".4" width=".8" height=".8" fill="${PAPER}"/>`;
+    let b='';for(let x=1;x<W-4;x+=8)b+=`<rect x="${x}" y="3" width="2.4" height="5" fill="${PAPER}"/><rect x="${x+3.4}" y="3" width="2.4" height="5" fill="${PAPER}"/>`;
+    return `<svg viewBox="0 0 ${W} ${h}"><rect width="${W}" height="${h}" fill="${INK}"/><g transform="translate(0 .6)">${o}</g>${b}</svg>`;}
+  return '';
+}
+function divider(g,W){
+  const t=g.st.div, h=2.6, m=h/2; let o='';
+  switch(t){
+    case 'wave':{let d='';for(let x=0;x<=W;x+=.5)d+=(x?' L':'M')+x.toFixed(1)+' '+(m+.7*Math.sin(x/2.2)).toFixed(2);o=`<path d="${d}" fill="none" stroke="${INK}" stroke-width=".25"/>`;break}
+    case 'squares':for(let x=0;x<W;x+=2.6)o+=`<rect x="${x.toFixed(1)}" y="${m-.45}" width=".9" height=".9" fill="${INK}" opacity=".7"/>`;break;
+    case 'blocks':for(let x=0;x<W;x+=3)o+=`<rect x="${x.toFixed(1)}" y="${m-.9}" width="1.8" height="1.8" fill="${INK}"/>`;break;
+    case 'dots':{let i=0;for(let x=.6;x<W;x+=2.2,i++)o+=`<circle cx="${x.toFixed(1)}" cy="${(i%2?m+.6:m-.6).toFixed(2)}" r=".42" fill="${INK}"/>`;break}
+    case 'steps':{let d=`M0 ${h}`;for(let x=0;x<W;x+=6){d+=` H${x+1.5} V${h*.66} H${x+3} V${h*.33} H${x+4.5} V0 H${x+6} V${h}`}o=`<path d="${d}" fill="none" stroke="${INK}" stroke-width=".25"/>`;break}
+    case 'circles':for(let x=1.2;x<W;x+=3.2)o+=`<circle cx="${x.toFixed(1)}" cy="${m}" r=".75" fill="none" stroke="${INK}" stroke-width=".25"/>`;break;
+    case 'broken':{let x=0,i=0;while(x<W){const w=[3.2,1.1,5.4,2.2,.8,4][i%6];o+=`<rect x="${x.toFixed(1)}" y="${m-.3+((i*7)%3-1)*.35}" width="${Math.min(w,W-x).toFixed(1)}" height=".6" fill="${INK}"/>`;x+=w+[.6,1.2,.5,.9][i%4];i++}break}
+    case 'ticks':{let i=0;for(let x=0;x<W;x+=1.4,i++)o+=`<rect x="${x.toFixed(1)}" y="${i%2?m-.35:0}" width="${i%2?.2:.5}" height="${i%2?.7:h}" fill="${INK}"/>`;break}
+    case 'saw':{let d=`M0 ${h}`;for(let x=0;x<W;x+=2.4)d+=` L${(x+2.4).toFixed(1)} 0 L${(x+2.4).toFixed(1)} ${h}`;o=`<path d="${d}" fill="none" stroke="${INK}" stroke-width=".3"/>`;break}
+    case 'heavy':o=`<rect y="${m-.7}" width="${W}" height="1.4" fill="${INK}"/>`;break;
+    case 'dotted':for(let x=0;x<W;x+=1)o+=`<rect x="${x}" y="${m-.25}" width=".5" height=".5" fill="${INK}"/>`;break;
+  }
+  return `<svg viewBox="0 0 ${W} ${h}" aria-hidden="true">${o}</svg>`;
+}
+function legend(d,W,watch){
+  const bLo=Math.min(...d.bpm),bHi=Math.max(...d.bpm),hLo=Math.min(...d.hr),hHi=Math.max(...d.hr);
+  const items=[['crowd','CROWD'],['heat','HEAT'],['bpm',`BPM ${bLo}-${bHi}`]];
+  if(watch) items.push(['hr',`HEART ${hLo}-${hHi}`]);
+  items.push(['db','dB']);
+  const narrow=W<60, per=narrow?2:3, rowH=3.4; let o='';
+  items.forEach(([k,l],i)=>{const col=i%per,row=Math.floor(i/per);const x=col*(W/per),y=row*rowH+1.6;
+    let sw='';
+    if(k==='crowd') sw=`<rect x="${x}" y="${y-1}" width="2.4" height="1.6" fill="${INK}"/>`;
+    if(k==='heat') {for(let a=0;a<3;a++)for(let b=0;b<2;b++) if((a+b)%2===0) sw+=`<rect x="${x+a*.8}" y="${y-1+b*.8}" width=".8" height=".8" fill="${INK}"/>`}
+    if(k==='bpm') sw=`<rect x="${x}" y="${y-.35}" width="2.4" height=".35" fill="${INK}"/>`;
+    if(k==='hr') sw=`<circle cx="${x+.4}" cy="${y-.2}" r=".35" fill="${INK}"/><circle cx="${x+1.6}" cy="${y-.2}" r=".35" fill="${INK}"/>`;
+    if(k==='db') sw=`<rect x="${x}" y="${y-.9}" width="1.6" height="1.2" fill="${INK}"/><rect x="${x+1.8}" y="${y-.9}" width=".8" height="1.2" fill="${INK}"/>`;
+    o+=sw+`<text x="${x+3.3}" y="${y+.45}" font-size="2" letter-spacing=".1" fill="${INK}" font-family="IBM Plex Mono, monospace">${l}</text>`;});
+  const rows=Math.ceil(items.length/per);
+  return `<svg viewBox="0 0 ${W} ${rows*rowH+.4}" aria-hidden="true">${o}</svg>`;
+}
+const halo=(d,w)=>`<path d="${d}" fill="none" stroke="${PAPER}" stroke-width="${w}" stroke-linejoin="round"/>`;
+function chartLinear(d,W,watch,uid){
+  const g=d.g, st=g.st, rh=2.05*st.dens, N=d.N, H=N*rh+2;
+  const labW=8.5, hx=labW, hw=4, cx0=hx+hw+1.4, sw=W<60?4:6, sx=W-sw, cW=sx-1.2-cx0;
+  const R=rng(hash(g.id+N));
+  let o='';
+  for(let i=0;i<N;i++){const m=d.times[i], prev=i?d.times[i-1]:m-999; if((Math.floor(m/60)!==Math.floor(prev/60)&&(Math.floor(m/60)*60-d.tin>=25))||i===0){const y=i*rh+rh*.5+1;
+      o+=`<text x="0" y="${(y+.75).toFixed(2)}" font-size="2.1" fill="${INK}" font-family="IBM Plex Mono, monospace">${fmt(i===0?m:Math.floor(m/60)*60)}</text><rect x="${cx0}" y="${(i*rh+1).toFixed(2)}" width="${(sx-cx0).toFixed(2)}" height=".1" fill="${INK}" opacity=".35"/>`;}}
+  const cs=.68;
+  for(let i=0;i<N;i++){const y0=i*rh+1;for(let yy=0;yy<rh-.05;yy+=cs)for(let xx=0;xx<hw-.05;xx+=cs){const bi=(Math.round(yy/cs+i*3)%4)*4+(Math.round(xx/cs)%4);if(d.heat[i]>BAYER[bi])o+=`<rect x="${(hx+xx).toFixed(2)}" y="${(y0+yy).toFixed(2)}" width="${cs}" height="${cs}" fill="${INK}"/>`}}
+  const mk=st.chart; const L=i=>Math.max(.4,d.crowd[i]*cW);
+  if(mk==='area'){let pts=[];for(let i=0;i<N;i++)pts.push([cx0+L(i),i*rh+rh/2+1]);
+    let p=`M${cx0} 1 L${pts[0][0].toFixed(2)} 1`;for(let i=0;i<N;i++){const[x,y]=pts[i];if(i){const[px,py]=pts[i-1];const my=(py+y)/2;p+=` C${px.toFixed(2)} ${my.toFixed(2)} ${x.toFixed(2)} ${my.toFixed(2)} ${x.toFixed(2)} ${y.toFixed(2)}`}else p+=` L${x.toFixed(2)} ${y.toFixed(2)}`}
+    p+=` L${pts[N-1][0].toFixed(2)} ${N*rh+1} L${cx0} ${N*rh+1} Z`;
+    o+=`<defs><pattern id="pd${uid}" width="1.15" height="1.15" patternUnits="userSpaceOnUse"><circle cx=".57" cy=".57" r=".24" fill="${INK}"/></pattern></defs><path d="${p}" fill="url(#pd${uid})" stroke="${INK}" stroke-width=".3"/>`;}
+  for(let i=0;i<N&&mk!=='area';i++){const y=i*rh+1, yc=y+rh/2, l=L(i);
+    if(mk==='squares'){const s=rh*.5,gp=s*.7;const n=Math.max(1,Math.round(l/(s+gp)));for(let k=0;k<n;k++)o+=`<rect x="${(cx0+k*(s+gp)).toFixed(2)}" y="${(yc-s/2).toFixed(2)}" width="${s.toFixed(2)}" height="${s.toFixed(2)}" fill="${INK}" opacity="${k%4===0?1:.62}"/>`;}
+    else if(mk==='blocks'){const s=rh*.8,gp=rh*.2;const n=Math.max(1,Math.round(l/(s+gp)));for(let k=0;k<n;k++)o+=`<rect x="${(cx0+k*(s+gp)).toFixed(2)}" y="${(y+gp/2).toFixed(2)}" width="${s.toFixed(2)}" height="${s.toFixed(2)}" fill="${INK}"/>`;}
+    else if(mk==='dots'){const r=rh*.3,stp=r*2.7,off=i%2?stp/2:0;const n=Math.max(1,Math.round(l/stp));for(let k=0;k<n;k++){const x=cx0+r+off+k*stp;if(x<cx0+cW)o+=`<circle cx="${x.toFixed(2)}" cy="${yc.toFixed(2)}" r="${r.toFixed(2)}" fill="${INK}"/>`}}
+    else if(mk==='steps'){const gi=Math.floor(i/4)*4;let q=0;for(let j=gi;j<Math.min(N,gi+4);j++)q=Math.max(q,d.crowd[j]);q=Math.ceil(q*5)/5;o+=`<rect x="${cx0}" y="${y.toFixed(2)}" width="${Math.max(.4,q*cW).toFixed(2)}" height="${(rh+.02).toFixed(2)}" fill="${INK}" opacity="${i%4===3?1:.9}"/>`;if(i%4===0&&i)o+=`<rect x="${cx0}" y="${y.toFixed(2)}" width="${(cW).toFixed(2)}" height=".12" fill="${PAPER}"/>`;}
+    else if(mk==='broken'){let x=cx0;const end=cx0+l;const jy=((i*13)%3-1)*rh*.12;while(x<end){const w=Math.min(end-x,1.2+R()*4.2);o+=`<rect x="${x.toFixed(2)}" y="${(y+rh*.2+jy).toFixed(2)}" width="${w.toFixed(2)}" height="${(rh*.6).toFixed(2)}" fill="${INK}"/>`;x+=w+.35+R()*.9}}
+    else if(mk==='kicks'){o+=`<rect x="${cx0}" y="${(y+rh*.12).toFixed(2)}" width="${l.toFixed(2)}" height="${(rh*.66).toFixed(2)}" fill="${INK}"/><rect x="${cx0}" y="${(y+rh*.88).toFixed(2)}" width="${(l*.55).toFixed(2)}" height=".14" fill="${INK}"/>`;}
+    else if(mk==='saw'){o+=`<polygon points="${cx0},${y.toFixed(2)} ${(cx0+l).toFixed(2)},${(y+rh).toFixed(2)} ${cx0},${(y+rh).toFixed(2)}" fill="${INK}"/>`;}
+    else if(mk==='heavy'){o+=`<rect x="${cx0}" y="${y.toFixed(2)}" width="${l.toFixed(2)}" height="${(rh+.03).toFixed(2)}" fill="${INK}"/>`;}
+    else if(mk==='fast'){o+=`<rect x="${cx0}" y="${(yc-rh*.2).toFixed(2)}" width="${l.toFixed(2)}" height="${(rh*.4).toFixed(2)}" fill="${INK}"/><rect x="${(cx0+l+.7).toFixed(2)}" y="${(yc-.25).toFixed(2)}" width=".5" height=".5" fill="${INK}"/>`;}
+  }
+  d.sets.forEach(s=>{if(s.t<=d.tin||s.t>=d.tout)return;const y=1+(s.t-d.tin)/d.dur*(N-1)*rh+rh/2;
+    o+=`<line x1="${cx0}" x2="${sx}" y1="${y.toFixed(2)}" y2="${y.toFixed(2)}" stroke="${PAPER}" stroke-width=".7"/><line x1="${cx0}" x2="${sx}" y1="${y.toFixed(2)}" y2="${y.toFixed(2)}" stroke="${INK}" stroke-width=".22" stroke-dasharray=".7 .6"/>`;
+    const nm=s.name.length>16?s.name.slice(0,15)+'.':s.name;
+    o+=`<text x="${(sx-.6).toFixed(2)}" y="${(y-.6).toFixed(2)}" text-anchor="end" font-size="1.75" font-weight="700" fill="${INK}" stroke="${PAPER}" stroke-width=".55" paint-order="stroke" font-family="IBM Plex Mono, monospace">${esc(nm)}</text>`;});
+  const bLo=Math.min(...d.bpm)-2,bHi=Math.max(...d.bpm)+2;
+  const bx=v=>cx0+(v-bLo)/(bHi-bLo)*cW;
+  let bp='';for(let i=0;i<N;i++)bp+=(i?' L':'M')+bx(d.bpm[i]).toFixed(2)+' '+(1+i*rh+rh/2).toFixed(2);
+  o+=halo(bp,1.1)+`<path d="${bp}" fill="none" stroke="${INK}" stroke-width=".38" stroke-linejoin="round"/>`;
+  if(watch){const hLo=Math.min(...d.hr)-3,hHi=Math.max(...d.hr)+3;for(let i=0;i<N;i++){const x=cx0+(d.hr[i]-hLo)/(hHi-hLo)*cW,y=1+i*rh+rh/2;o+=`<circle cx="${x.toFixed(2)}" cy="${y.toFixed(2)}" r=".62" fill="${PAPER}"/><circle cx="${x.toFixed(2)}" cy="${y.toFixed(2)}" r=".34" fill="${INK}"/>`}}
+  const dLo=Math.min(...d.db)-1,dHi=Math.max(...d.db);
+  for(let i=0;i<N;i++){const w=Math.max(.3,(d.db[i]-dLo)/(dHi-dLo)*sw);o+=`<rect x="${sx}" y="${(1+i*rh+rh*.3).toFixed(2)}" width="${w.toFixed(2)}" height="${(rh*.4).toFixed(2)}" fill="${INK}"/>`}
+  const py=1+d.pk*rh+rh/2;
+  o+=`<polygon points="${(cx0-1.2).toFixed(2)},${(py-1).toFixed(2)} ${(cx0-.1).toFixed(2)},${py.toFixed(2)} ${(cx0-1.2).toFixed(2)},${(py+1).toFixed(2)}" fill="${INK}"/>`;
+  return `<svg viewBox="0 0 ${W} ${H.toFixed(2)}" role="img" aria-label="The night over time">${o}</svg>`;
+}
+function chartRadial(d,W,watch){
+  const N=d.N, cx=W/2, R=W*.4, cy=R+5, H=cy+R+6, span=.9, a0=-Math.PI/2+Math.PI*(1-span);
+  const ang=i=>a0+2*Math.PI*span*i/(N-1);
+  const P=(r,a)=>[cx+r*Math.cos(a),cy+r*Math.sin(a)];
+  let o='';
+  for(let i=0;i<N;i++){const m=d.times[i],prev=i?d.times[i-1]:m-999;if((Math.floor(m/60)!==Math.floor(prev/60)&&(Math.floor(m/60)*60-d.tin>=25))||i===0){const a=ang(i);const[x1,y1]=P(R*.98,a),[x2,y2]=P(R*1.04,a),[tx,ty]=P(R*1.13,a);
+    o+=`<line x1="${x1.toFixed(2)}" y1="${y1.toFixed(2)}" x2="${x2.toFixed(2)}" y2="${y2.toFixed(2)}" stroke="${INK}" stroke-width=".25"/><text x="${tx.toFixed(2)}" y="${(ty+.7).toFixed(2)}" text-anchor="middle" font-size="1.9" fill="${INK}" font-family="IBM Plex Mono, monospace">${fmt(i===0?m:Math.floor(m/60)*60)}</text>`}}
+  for(let i=0;i<N;i++){const a=ang(i);for(let k=0;k<4;k++){const rr=R*.25+k*.7;const bi=((k+i)%4)*4+(i%4);if(d.heat[i]>BAYER[bi]){const[x,y]=P(rr,a);o+=`<rect x="${(x-.32).toFixed(2)}" y="${(y-.32).toFixed(2)}" width=".64" height=".64" fill="${INK}"/>`}}}
+  const r0=R*.36, rs=R*.56, w=Math.min(1.6,2*Math.PI*r0*span/N*.75);
+  for(let i=0;i<N;i++){const a=ang(i);const[x1,y1]=P(r0,a),[x2,y2]=P(r0+Math.max(.4,d.crowd[i]*rs),a);o+=`<line x1="${x1.toFixed(2)}" y1="${y1.toFixed(2)}" x2="${x2.toFixed(2)}" y2="${y2.toFixed(2)}" stroke="${INK}" stroke-width="${w.toFixed(2)}"/>`}
+  const bLo=Math.min(...d.bpm)-2,bHi=Math.max(...d.bpm)+2;let bp='';
+  for(let i=0;i<N;i++){const[x,y]=P(r0+(d.bpm[i]-bLo)/(bHi-bLo)*rs,ang(i));bp+=(i?' L':'M')+x.toFixed(2)+' '+y.toFixed(2)}
+  o+=halo(bp,1.1)+`<path d="${bp}" fill="none" stroke="${INK}" stroke-width=".38"/>`;
+  if(watch){const hLo=Math.min(...d.hr)-3,hHi=Math.max(...d.hr)+3;for(let i=0;i<N;i++){const[x,y]=P(r0+(d.hr[i]-hLo)/(hHi-hLo)*rs,ang(i));o+=`<circle cx="${x.toFixed(2)}" cy="${y.toFixed(2)}" r=".6" fill="${PAPER}"/><circle cx="${x.toFixed(2)}" cy="${y.toFixed(2)}" r=".33" fill="${INK}"/>`}}
+  const dLo=Math.min(...d.db)-1,dHi=Math.max(...d.db);
+  for(let i=0;i<N;i++){const a=ang(i);const[x1,y1]=P(R*.93,a),[x2,y2]=P(R*.93-Math.max(.3,(d.db[i]-dLo)/(dHi-dLo)*R*.06),a);o+=`<line x1="${x1.toFixed(2)}" y1="${y1.toFixed(2)}" x2="${x2.toFixed(2)}" y2="${y2.toFixed(2)}" stroke="${INK}" stroke-width=".45"/>`}
+  d.sets.forEach(s=>{if(s.t<=d.tin||s.t>=d.tout)return;const i=(s.t-d.tin)/d.dur*(N-1);const a=a0+2*Math.PI*span*i/(N-1);const[x1,y1]=P(r0,a),[x2,y2]=P(R*.9,a);
+    o+=`<line x1="${x1.toFixed(2)}" y1="${y1.toFixed(2)}" x2="${x2.toFixed(2)}" y2="${y2.toFixed(2)}" stroke="${INK}" stroke-width=".2" stroke-dasharray=".7 .6"/>`;});
+  const[px,py]=P(R*.98,ang(d.pk));
+  o+=`<circle cx="${px.toFixed(2)}" cy="${py.toFixed(2)}" r="1" fill="${INK}"/>`;
+  o+=`<text x="${cx}" y="${cy+.55}" text-anchor="middle" font-size="1.5" font-weight="700" letter-spacing=".15" fill="${INK}" font-family="IBM Plex Mono, monospace">THE NIGHT</text>`;
+  return `<svg viewBox="0 0 ${W} ${H.toFixed(2)}" role="img" aria-label="The night as a ring">${o}</svg>`;
+}
+function spark(vals,W){
+  const h=7, n=vals.length, mx=Math.max(...vals), mn=Math.min(...vals);
+  let p=`M0 ${h}`; vals.forEach((v,i)=>{p+=` L${(i/(n-1)*W).toFixed(2)} ${(h-(v-mn)/(mx-mn||1)*(h-.6)).toFixed(2)}`}); p+=` L${W} ${h} Z`;
+  return `<svg viewBox="0 0 ${W} ${h}" aria-hidden="true"><path d="${p}" fill="${INK}"/></svg>`;
+}
+function archiveCode(seed){
+  const R=rng(seed),n=21;let o='';
+  const finder=(x,y)=>`<rect x="${x}" y="${y}" width="7" height="7" fill="${INK}"/><rect x="${x+1}" y="${y+1}" width="5" height="5" fill="${PAPER}"/><rect x="${x+2}" y="${y+2}" width="3" height="3" fill="${INK}"/>`;
+  const inF=(x,y)=>(x<8&&y<8)||(x>12&&y<8)||(x<8&&y>12);
+  for(let y=0;y<n;y++)for(let x=0;x<n;x++){if(!inF(x,y)&&R()>.52)o+=`<rect x="${x}" y="${y}" width="1.02" height="1.02" fill="${INK}"/>`}
+  return `<svg viewBox="0 0 21 21" aria-label="Archive code">${o}${finder(0,0)}${finder(14,0)}${finder(0,14)}</svg>`;
+}
+function titleHTML(g,text){
+  const st=g.st; text=text||'UNTITLED NIGHT';
+  let inner=esc(text);
+  if(st.glitch) inner=[...text].map((ch,i)=>`<span class="gl" style="top:${(((i*7)%5)-2)*.28}mm">${esc(ch)}</span>`).join('');
+  const k=clamp(16/Math.max(16,text.length*(st.wdth/100)),.55,1);
+  return `<h2 class="ev${st.inv?' inv':''}" style="font-stretch:${st.wdth}%;font-weight:${st.wght};font-size:${(st.size*k).toFixed(2)}mm;text-align:${st.align};letter-spacing:${st.track}em">${inner}</h2>`;
+}
+function dateLine(s){const d=new Date((s.date||'2026-10-24')+'T12:00:00');if(isNaN(d))return s.date;return d.toLocaleDateString('en-US',{weekday:'short',day:'2-digit',month:'short',year:'numeric'}).replace(/,/g,'').toUpperCase()}
+
+function receipt(){
+  const g=GM[S.genre], L=g.lay, W=S.paper===58?48:72, d=build(S), uid=Math.floor(Math.random()*1e6);
+  const div=divider(g,W);
+  const seed=hash(S.event+S.date+S.room+S.genre);
+  const no=String(seed%1000000).padStart(6,'0');
+  const pkTime=fmt(d.times[d.pk]);
+  const pkDJ=d.pkSet>=0?d.sets[d.pkSet].name:'';
+  const people=Math.round(d.crowdN[d.pk]*(+S.crowdPeak||0));
+  const hh=Math.floor(d.dur/60), mm=Math.round(d.dur%60), stay=`${hh}H ${String(mm).padStart(2,'0')}M`;
+  const B={};
+  B.title=`<div class="blk">${titleHTML(g,S.event)}<div class="gline">${iconSVG(g.id,INK)}<span>${g.name}</span></div><div class="tag">${g.line}</div></div>`;
+  B.meta=L.meta==='lines'
+    ?`<div class="lines"><b>${esc(dateLine(S))}</b><span>${esc(S.room)} · ${esc(S.city)}</span><span>IN ${fmt(d.tin)} · OUT ${fmt(d.tout)} · ${stay}</span></div>`
+    :`<dl><dt>DATE</dt><dd>${esc(dateLine(S))}</dd><dt>VENUE</dt><dd>${esc(S.room)}</dd><dt>CITY</dt><dd>${esc(S.city)}</dd><dt>IN / OUT</dt><dd>${fmt(d.tin)} / ${fmt(d.tout)}</dd><dt>IN THE ROOM</dt><dd>${stay}</dd></dl>`;
+  let lu;
+  if(!d.sets.length) lu=`<div>LINEUP NOT LISTED</div>`;
+  else if(L.lineup==='inline') lu=`<div class="inline">${d.sets.map(s=>`${esc(s.name)} <span>${fmt(s.t)}</span>`).join(' / ')}</div>`;
+  else if(L.lineup==='boxed') lu=`<div class="boxed">${d.sets.map(s=>`<div><span>${fmt(s.t)}</span><b>${esc(s.name)}</b></div>`).join('')}</div>`;
+  else lu=`<ul>${d.sets.map(s=>`<li><span>${fmt(s.t)}</span><b>${esc(s.name)}</b></li>`).join('')}</ul>`;
+  B.lineup=`<div class="h">Tonight's lineup</div>${lu}`;
+  const chart=g.st.chart==='radial'?chartRadial(d,W,S.watch):chartLinear(d,W,S.watch,uid);
+  B.chart=`<div class="h">${g.st.chart==='radial'?'The night, around the ring':'The night, top to bottom'}</div>${legend(d,W,S.watch)}${chart}
+    <div class="peak"><span>PEAK ${pkTime}${pkDJ?' / '+esc(pkDJ):''}</span><span>${people} PEOPLE · ${Math.round(d.tempC[d.pk]*10)/10}°C · ${Math.round(d.db[d.pk])} DB · ${d.bpm[d.pk]} BPM</span></div>`;
+  const full=Math.round(d.full*100);
+  if(L.stats==='big') B.stats=`<div class="h">The room</div><div class="big"><small>BPM PEAK</small><b>${esc(S.bpmPeak)}</b><div class="rest">BPM AVG ${esc(S.bpmAvg)} · TEMP ${esc(S.tempPeak)}°C · ${esc(S.dbPeak)} DB<br>${esc(S.crowdPeak)} PEOPLE · ${full}% FULL</div></div>`;
+  else if(L.stats==='list') B.stats=`<div class="h">The room</div><dl><dt>BPM AVG / PEAK</dt><dd>${esc(S.bpmAvg)} / ${esc(S.bpmPeak)}</dd><dt>TEMP PEAK</dt><dd>${esc(S.tempPeak)}°C</dd><dt>SOUND PEAK</dt><dd>${esc(S.dbPeak)} DB</dd><dt>PEOPLE AT PEAK</dt><dd>${esc(S.crowdPeak)} · ${full}%</dd></dl>`;
+  else B.stats=`<div class="h">The room</div><div class="stats"><div><small>BPM AVG</small><b>${esc(S.bpmAvg)}</b></div><div><small>BPM PEAK</small><b>${esc(S.bpmPeak)}</b></div><div><small>TEMP PEAK</small><b>${esc(S.tempPeak)}°</b></div><div><small>SOUND PEAK</small><b>${esc(S.dbPeak)}</b></div><div><small>PEOPLE</small><b>${esc(S.crowdPeak)}</b></div><div><small>FULL</small><b>${full}%</b></div></div>`;
+  B.heart=S.watch
+    ?`<div class="h">Your heart (watch)</div><div class="stats"><div><small>AVG</small><b>${esc(S.hrAvg)}</b></div><div><small>PEAK</small><b>${esc(S.hrPeak)}</b></div><div><small>KCAL</small><b>${esc(S.kcal)}</b></div></div>`
+    :`<div class="energy"><div class="er"><span class="h">Room energy</span><b>${d.score}<small>/100</small></b></div>${spark(d.energy,W-3.8)}<small>NO WATCH CONNECTED. CROWD, SOUND AND TEMPO TOGETHER, MINUTE BY MINUTE.</small></div>`;
+  B.code=`<div class="code">${archiveCode(seed)}<div>ARCHIVE CODE<br>${no.slice(0,3)}-${no.slice(3)}-${g.id.slice(0,3).toUpperCase()}<br>NO NAME ATTACHED</div></div>`;
+  B.foot=`<div class="foot">THIS PAPER FADES.<br>SO DOES THE NIGHT.</div><div class="fine">NO NAMES · NO FACES · ONLY THE ROOM</div>`;
+  const body=L.order.map((k,i)=>B[k]+((k==='foot'||k==='heart'&&L.order[i+1]==='code'&&false)?'':div)).join('');
+  return `<div class="r al-${L.align}">
+    ${header(g,W)}
+    <div class="top"><span>NIGHT SIGNAL</span><span>NO. ${no}</span></div>
+    <div class="sub"><span>EVIDENCE, NOT FOOTAGE</span><span>${g.st.step||10} MIN ROWS</span></div>
+    ${div}
+    ${body}
+    ${header(g,W)}
+  </div>
+  <svg class="tear" viewBox="0 0 80 3" preserveAspectRatio="none" aria-hidden="true"><path d="M0 0 ${Array.from({length:41},(_,k)=>`L${k*2} ${k%2?3:0}`).join(' ')} L80 0 Z" fill="${PAPER}"/></svg>`;
+}
+
+/* ---------- import from an event link / page text ---------- */
+const GENRE_WORDS=[
+  ['hardtechno',/hard ?techno|hardgroove|schranz|industrial techno|hard dance/g],
+  ['dnb',/drum ?(&|and|n'?) ?bass|\bdnb\b|\bd&b\b|jungle/g],
+  ['deephouse',/deep house|deep tech/g],
+  ['techno',/techno/g],
+  ['house',/\bhouse\b|garage|\bukg\b/g],
+  ['disco',/disco|\bfunk\b|boogie/g],
+  ['indie',/indie|post-punk|nu-wave/g],
+  ['global',/afro|amapiano|latin|reggaeton|perreo|baile|dembow|gqom|global|cumbia|kuduro/g],
+  ['electro',/\belectro\b|electroclash|\bebm\b/g],
+  ['bass',/dubstep|uk bass|bass music|grime|breaks|\bbass\b/g],
+  ['ambient',/ambient|downtempo|experimental|drone/g]
+];
+function guessGenre(text){
+  const t=' '+text.toLowerCase()+' '; const c={};
+  GENRE_WORDS.forEach(([id,re])=>{c[id]=(t.match(re)||[]).length});
+  c.techno=Math.max(0,c.techno-c.hardtechno-((t.match(/deep tech/g)||[]).length));
+  c.house=Math.max(0,c.house-c.deephouse);
+  c.bass=Math.max(0,c.bass-c.dnb);
+  let best=null,n=0; Object.entries(c).forEach(([k,v])=>{if(v>n){n=v;best=k}});
+  return best?{id:best,n}:null;
+}
+const titleCase=s=>s.replace(/\s+/g,' ').trim().toUpperCase();
+const cut=(s,n)=>{if(s.length<=n)return s;const t=s.slice(0,n+1);const i=t.lastIndexOf(' ');return (i>n*.5?t.slice(0,i):s.slice(0,n)).trim()};
+function yearFor(mi,day){const now=new Date(),y=now.getFullYear();let best=y,bd=1e18;[y-1,y,y+1].forEach(c=>{const dd=Math.abs(new Date(c,mi,day)-now);if(dd<bd){bd=dd;best=c}});return best} // the closest date to today: a receipt is usually made right after (or right before) the night
+const iso=(y,mi,day)=>`${y}-${String(mi+1).padStart(2,'0')}-${String(day).padStart(2,'0')}`;
+function fromLink(url){
+  const out={}; let u; try{u=new URL(url.trim())}catch(e){return out}
+  out.host=u.hostname.replace(/^www\./,'');
+  const m=/\/event\/([^/?#]+)/.exec(u.pathname); if(!m) return out;
+  let toks=decodeURIComponent(m[1]).toLowerCase().split('-').filter(Boolean);
+  if(toks.length>1) toks.shift(); // DICE event id
+  if(toks[toks.length-1]==='tickets') toks.pop();
+  const di=toks.findIndex((t,i)=>/^\d{1,2}(st|nd|rd|th)?$/.test(t)&&MONTHS.includes((toks[i+1]||'').slice(0,3)));
+  if(di>=0){const day=parseInt(toks[di]),mi=MONTHS.indexOf(toks[di+1].slice(0,3));out.date=iso(yearFor(mi,day),mi,day);
+    out.name=titleCase(toks.slice(0,di).join(' ')); const rest=toks.slice(di+2); if(/^\d{4}$/.test(rest[0]||'')) rest.shift();
+    const boroughs=['brooklyn','queens','manhattan','bronx'], cities={london:'LONDON',berlin:'BERLIN',beijing:'BEIJING',shanghai:'SHANGHAI',chicago:'CHICAGO',detroit:'DETROIT',paris:'PARIS',amsterdam:'AMSTERDAM'};
+    let venue=rest.slice(), city;
+    if(venue.slice(-2).join(' ')==='new york'){city='NEW YORK, NY';venue=venue.slice(0,-2)}
+    else if(venue.slice(-2).join(' ')==='los angeles'){city='LOS ANGELES, CA';venue=venue.slice(0,-2)}
+    else if(boroughs.includes(venue[venue.length-1])){city=venue[venue.length-1].toUpperCase()+', NY';venue=venue.slice(0,-1)}
+    else if(cities[venue[venue.length-1]]){city=cities[venue[venue.length-1]];venue=venue.slice(0,-1)}
+    if(venue.length) out.venue=titleCase(venue.join(' ')); if(city) out.city=city;
+    out.genre=guessGenre(toks.slice(0,di).join(' '));
+  } else out.name=titleCase(toks.join(' '));
+  return out;
+}
+function parseTime(s){const m=/\b(\d{1,2})(?::(\d{2}))?\s*(am|pm)\b/i.exec(s)||/\b([01]?\d|2[0-3]):([0-5]\d)\b/.exec(s);if(!m)return null;let h=+m[1],mi=+(m[2]||0);
+  if(m[3]){const pm=m[3].toLowerCase()==='pm';if(pm&&h<12)h+=12;if(!pm&&h===12)h=0}return h*60+mi}
+function fromText(text){
+  const out={}; const lines=text.split(/\r?\n/).map(l=>l.trim()).filter(Boolean);
+  if(!lines.length) return out;
+  // date
+  const dm=/\b(\d{1,2})\s+(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\b/i.exec(text)||null;
+  const dm2=/\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+(\d{1,2})\b/i.exec(text)||null;
+  if(dm){const mi=MONTHS.indexOf(dm[2].toLowerCase());out.date=iso(yearFor(mi,+dm[1]),mi,+dm[1])}
+  else if(dm2){const mi=MONTHS.indexOf(dm2[1].toLowerCase());out.date=iso(yearFor(mi,+dm2[2]),mi,+dm2[2])}
+  // doors / times: first and last time-like values near the date
+  const tl=lines.find(l=>/\d\s*(am|pm)\b|\b\d{1,2}:\d{2}\b/i.test(l)&&/(am|pm|:\d{2})/i.test(l));
+  if(tl){const parts=tl.split(/[-–—]|to/);const a=parseTime(parts[0]);const b=parts[1]?parseTime(parts[1]):null;if(a!=null)out.start=a;if(b!=null)out.end=b;}
+  // lineup
+  const li=lines.findIndex(l=>/^(line[\s-]?up|lineup|artists|djs)\b:?$/i.test(l));
+  let names=[];
+  if(li>=0){for(let i=li+1;i<lines.length&&names.length<10;i++){const l=lines[i];
+      if(/^(venue|about|tickets?|event info|location|doors|age|description|details|more info|presented by|promoter|share)\b/i.test(l))break;
+      if(l.length>48)break; l.split(/\s*[,•·|]\s*|\s+b2b\s+(?=.)/i).length>3?names.push(...l.split(/\s*[,•·|]\s*/)):names.push(l);}}
+  else{const ll=lines.find(l=>/^(line[\s-]?up|lineup)\s*[:–-]\s*/i.test(l));if(ll)names=ll.replace(/^(line[\s-]?up|lineup)\s*[:–-]\s*/i,'').split(/\s*[,•·|]\s*/)}
+  names=names.map(n=>n.replace(/\s+/g,' ').trim()).filter(n=>n&&n.length<40&&!/^(follow|play|more|\+|tba)$/i.test(n));
+  if(names.length) out.names=names.slice(0,8);
+  // venue + city
+  const vi=lines.findIndex(l=>/^(venue|location)\b:?$/i.test(l)); if(vi>=0&&lines[vi+1]) out.venue=titleCase(lines[vi+1]).slice(0,22);
+  const cityLine=lines.find(l=>/\b(brooklyn|queens|manhattan|new york|nyc|berlin|london|beijing|shanghai|chicago|detroit)\b/i.test(l)&&l.length<70);
+  if(cityLine){const c=/\b(brooklyn|queens|manhattan|new york|nyc|berlin|london|beijing|shanghai|chicago|detroit)\b/i.exec(cityLine)[1].toUpperCase();out.city=(c==='NYC'||c==='NEW YORK')?'NEW YORK, NY':(['BROOKLYN','QUEENS','MANHATTAN'].includes(c)?c+', NY':c)}
+  // name: first reasonable line
+  const nl=lines.find(l=>l.length>2&&l.length<60&&!/^(dice|resident advisor|ra|home|events|log in|sign up|menu|buy tickets?|get tickets?)$/i.test(l)&&!/\d{1,2}:\d{2}|\b(am|pm)\b/i.test(l));
+  if(nl) out.name=titleCase(nl);
+  out.genre=guessGenre(text);
+  return out;
+}
+function makeLineup(names,start,end){
+  if(!names||!names.length) return null;
+  start=start??(23*60); end=end??(start+6*60); if(end<=start) end+=1440;
+  const step=(end-start)/names.length;
+  return names.map((n,i)=>`${fmt(start+i*step)} ${n.toUpperCase()}`).join('\n');
+}
+function doImport(){
+  const link=$('f-link').value, text=$('f-paste').value;
+  const a=link?fromLink(link):{}, b=text?fromText(text):{};
+  const got=[],miss=[];
+  const name=b.name&&a.name&&a.name.length>3?a.name:(b.name||a.name); if(name){S.event=cut(name,40);got.push('NAME')}else miss.push('name');
+  const date=a.date||b.date; if(date){S.date=date;got.push('DATE')}else miss.push('date');
+  const venue=a.venue||b.venue; if(venue){S.room=venue.slice(0,22);got.push('VENUE')}else miss.push('venue');
+  const city=a.city||b.city; if(city){S.city=city.slice(0,22);got.push('CITY')}
+  const lu=makeLineup(b.names,b.start,b.end); if(lu){S.lineup=lu;got.push(b.names.length+' DJS')}else miss.push('lineup (paste the page text)');
+  if(b.start!=null){S.tin=fmt(b.start+20);S.tout=fmt((b.end??b.start+360)-15);}
+  const gg=b.genre||a.genre; if(gg){S.genre=gg.id;got.push('GENRE '+GM[gg.id].name+(b.genre?'':' (FROM THE TITLE)'))}else miss.push('genre (pick one below)');
+  S.watch=false; simulate(false);
+  const f=$('found'); f.hidden=false; f.classList.toggle('warn',!got.length);
+  f.textContent=got.length?`FOUND: ${got.join(' · ')}. ${miss.length?'NOT FOUND: '+miss.join(', ')+'. ':''}ROOM NUMBERS SIMULATED. WATCH OFF.`:'NOTHING FOUND IN THAT LINK. PASTE THE EVENT PAGE TEXT TOO.';
+  renderGenres(); fillForm(); render(true);
+}
+
+/* ---------- UI ---------- */
+const $=id=>document.getElementById(id);
+const paper=$('paper'), led=$('led');
+
+/* ---------- scroll wheels ---------- */
+function makeWheel(el,o){
+  const vals=o.list?o.list.slice():[]; if(!o.list) for(let v=o.min;v<=o.max+1e-9;v+=o.step) vals.push(Math.round(v*100)/100);
+  const f=o.fmt||(v=>String(v));
+  el.className='wheel'+(o.small?' sm':'');
+  el.innerHTML=`<div class="wl" tabindex="0" role="spinbutton" aria-label="${o.label||''}" aria-valuemin="${o.min}" aria-valuemax="${o.max}">${vals.map(v=>`<div class="it">${f(v)}</div>`).join('')}</div>${o.unit?`<span class="unit">${o.unit}</span>`:''}`;
+  const wl=el.firstChild, items=[...wl.children]; let idx=-1, lock=0, raf=0;
+  const ih=()=>items[0].offsetHeight||(o.small?28:36);
+  const nearest=v=>{let b=0,d=1e9;vals.forEach((x,i)=>{const e=Math.abs(x-v);if(e<d){d=e;b=i}});return b};
+  function mark(i){ if(idx>=0&&items[idx]) items[idx].classList.remove('on'); idx=i; items[i].classList.add('on'); wl.setAttribute('aria-valuenow',vals[i]); wl.setAttribute('aria-valuetext',f(vals[i])+(o.unit?' '+o.unit:'')); }
+  function set(v){ const i=nearest(+v); mark(i); lock++; wl.scrollTop=i*ih(); setTimeout(()=>{lock=Math.max(0,lock-1)},60); return vals[i]; }
+  wl.addEventListener('scroll',()=>{ if(lock) return; const i=clamp(Math.round(wl.scrollTop/ih()),0,vals.length-1); if(i!==idx){ mark(i); cancelAnimationFrame(raf); raf=requestAnimationFrame(()=>o.onChange(vals[i])); } },{passive:true});
+  wl.addEventListener('keydown',e=>{ const k={ArrowUp:-1,ArrowDown:1,PageUp:-10,PageDown:10}[e.key]; if(!k) return; e.preventDefault(); const i=clamp(idx+k,0,vals.length-1); wl.scrollTo({top:i*ih(),behavior:'smooth'}); });
+  wl.addEventListener('click',e=>{ const it=e.target.closest('.it'); if(!it) return; wl.scrollTo({top:items.indexOf(it)*ih(),behavior:'smooth'}); });
+  return {set};
+}
+const pad2=v=>String(v).padStart(2,'0');
+const HOURS=[...Array(24).keys()].map(h=>(h+12)%24); // 12 ... 23, 00 ... 11 so a night scrolls without a jump
+const WH={};
+const WSPEC={
+  bpmAvg:{min:40,max:220,step:1,unit:'BPM'}, bpmPeak:{min:40,max:220,step:1,unit:'BPM'},
+  tempPeak:{min:15,max:40,step:.5,unit:'°C',fmt:v=>v.toFixed(1)}, dbPeak:{min:60,max:125,step:1,unit:'DB'},
+  crowdPeak:{min:0,max:3000,step:5,unit:'PPL'}, capacity:{min:50,max:3000,step:10,unit:'CAP'},
+  hrAvg:{min:50,max:220,step:1,unit:'BPM'}, hrPeak:{min:50,max:220,step:1,unit:'BPM'}, kcal:{min:0,max:5000,step:10,unit:'KCAL'}
+};
+function initWheels(){
+  Object.entries(WSPEC).forEach(([k,o])=>{ WH[k]=makeWheel($('w-'+k),Object.assign({label:k,onChange:v=>{S[k]=v;render(false)}},o)); });
+  ['tin','tout'].forEach(k=>{
+    WH[k+'-h']=makeWheel($('w-'+k+'-h'),{list:HOURS,min:0,max:23,fmt:pad2,label:k+' hour',onChange:v=>{S[k]=pad2(v)+':'+S[k].slice(3);render(false)}});
+    WH[k+'-m']=makeWheel($('w-'+k+'-m'),{min:0,max:59,step:1,fmt:pad2,label:k+' minute',onChange:v=>{S[k]=S[k].slice(0,2)+':'+pad2(v);render(false)}});
+  });
+}
+function syncWheels(){
+  Object.keys(WSPEC).forEach(k=>{S[k]=WH[k].set(+S[k]||0)});
+  ['tin','tout'].forEach(k=>{const m=toMin(S[k]);WH[k+'-h'].set(Math.floor(m/60));WH[k+'-m'].set(m%60)});
+}
+/* lineup rows */
+function luRows(){ return S.lineup.split('\n').map(l=>l.trim()).filter(Boolean).map(l=>{const m=/^(\d{1,2}):(\d{2})\s+(.*)$/.exec(l);return m?{h:+m[1],m:+m[2],name:m[3]}:{h:0,m:0,name:l}}); }
+function luWrite(rows){ S.lineup=rows.map(r=>`${pad2(r.h)}:${pad2(r.m)} ${r.name.toUpperCase()}`).join('\n'); render(false); }
+function renderLineup(){
+  const rows=luRows(), box=$('lu-rows'); box.innerHTML='';
+  rows.forEach((r,i)=>{
+    const row=document.createElement('div'); row.className='lurow';
+    row.innerHTML=`<div></div><div></div><input type="text" id="lu-n-${i}" maxlength="30" aria-label="DJ name, set ${i+1}"><button class="x" type="button" aria-label="Remove set ${i+1}">×</button>`;
+    box.appendChild(row);
+    const inp=row.children[2]; inp.value=r.name;
+    makeWheel(row.children[0],{list:HOURS,min:0,max:23,fmt:pad2,small:true,label:`Set ${i+1} hour`,onChange:v=>{const rs=luRows();rs[i].h=v;luWrite(rs)}}).set(r.h);
+    makeWheel(row.children[1],{min:0,max:55,step:5,fmt:pad2,small:true,label:`Set ${i+1} minute`,onChange:v=>{const rs=luRows();rs[i].m=v;luWrite(rs)}}).set(Math.round(r.m/5)*5);
+    inp.addEventListener('input',()=>{const rs=luRows();rs[i].name=inp.value||'TBA';luWrite(rs)});
+    row.children[3].addEventListener('click',()=>{const rs=luRows();rs.splice(i,1);luWrite(rs);renderLineup()});
+  });
+}
+
+function renderGenres(){
+  $('genres').innerHTML=GENRES.map(g=>`<button type="button" class="gchip" id="g-${g.id}" data-g="${g.id}" aria-pressed="${g.id===S.genre}"><span class="sw" style="background:${g.pal.paper}"></span>${iconSVG(g.id)}<b>${g.name}</b><small>${g.bpm[0]}-${g.bpm[1]} BPM</small></button>`).join('');
+  const g=GM[S.genre]; $('gnote').innerHTML=`<b>${g.name}.</b> ${g.style}`;
+}
+function fillForm(){FIELDS.forEach(k=>{const el=$('f-'+k);if(el)el.value=S[k]});syncWheels();renderLineup();$('f-watch').checked=!!S.watch;$('watchrow').style.opacity=S.watch?1:.4;
+  $('p80').setAttribute('aria-pressed',S.paper===80);$('p58').setAttribute('aria-pressed',S.paper===58);
+  $('pmT').setAttribute('aria-pressed',S.pm==='thermal');$('pmC').setAttribute('aria-pressed',S.pm==='color');
+  const g=GM[S.genre];
+  $('papernote').innerHTML=S.pm==='thermal'?`Thermal printers print black only. Load a <b>${g.pal.roll}</b> paper roll for this receipt.`:`Colour printer: prints the ${g.pal.roll.toLowerCase()} paper and ink as shown.`;}
+let feedT;
+function fit(){
+  const mm=3.7795, pw=(S.paper===58?48:72)+8;
+  const avail=Math.max(200,$('stage').clientWidth-(window.innerWidth<900?8:70));
+  const z=clamp(avail/(pw*mm),.7,1.55);
+  paper.style.zoom=z; document.documentElement.style.setProperty('--printerw',Math.round(pw*mm*z+40)+'px');
+}
+function render(feed,forPrint){
+  const g=GM[S.genre];
+  if(forPrint&&S.pm==='thermal'){INK='#000000';PAPER='#ffffff'}else{INK=g.pal.ink;PAPER=g.pal.paper}
+  paper.className='paper'+(S.paper===58?' w58':'');
+  paper.style.setProperty('--paper',PAPER); paper.style.setProperty('--ink',INK);
+  paper.innerHTML=receipt(); fit();
+  if(feed){paper.classList.remove('feeding');void paper.offsetWidth;paper.classList.add('feeding');led.classList.add('busy');led.lastChild.textContent='PRINTING';clearTimeout(feedT);feedT=setTimeout(()=>{led.classList.remove('busy');led.lastChild.textContent='READY'},1250)}
+  save();
+}
+function simulate(keepSeed){
+  const g=GM[S.genre]; if(!keepSeed) S.seed=Math.floor(Math.random()*1e6);
+  const R=rng(S.seed*7+1);
+  S.bpmPeak=Math.round(g.bpm[0]+(g.bpm[1]-g.bpm[0])*(.6+.4*R()));
+  S.tempPeak=Math.round((g.temp[0]+(g.temp[1]-g.temp[0])*(.4+.6*R()))*2)/2;
+  S.dbPeak=Math.round(g.db[0]+(g.db[1]-g.db[0])*(.4+.6*R()));
+  S.capacity=Math.round((+S.capacity||400)/10)*10; S.crowdPeak=Math.round(S.capacity*clamp(g.crowd*(.75+.3*R()),.2,1)/5)*5;
+  S.hrPeak=Math.round(140+Math.min(45,(g.bpm[1]-60)*.3)*(.6+.4*R()));
+  const d=build(S); S.bpmAvg=Math.round(mean(d.bpm)); S.hrAvg=Math.round(mean(d.hr));
+  S.kcal=Math.round(d.dur/60*Math.max(40,S.hrAvg-62)*4.2/10)*10;
+}
+document.addEventListener('click',e=>{
+  const c=e.target.closest('.gchip'); if(c){S.genre=c.dataset.g; simulate(true); renderGenres(); fillForm(); render(true); const b=$('g-'+S.genre); if(b) b.focus();}
+});
+FIELDS.forEach(k=>{const el=$('f-'+k); if(!el) return; el.addEventListener('input',()=>{S[k]=NUM.has(k)?(el.value===''?'':+el.value):el.value.toUpperCase(); render(false)});});
+$('f-watch').addEventListener('change',e=>{S.watch=e.target.checked;fillForm();render(false)});
+$('b-sim').addEventListener('click',()=>{simulate(false);fillForm();render(true)});
+$('b-reset').addEventListener('click',()=>{S=Object.assign({},EXAMPLE);$('found').hidden=true;renderGenres();fillForm();render(true)});
+$('b-import').addEventListener('click',doImport);
+$('b-addset').addEventListener('click',()=>{const rs=luRows();const last=rs[rs.length-1];const t=last?(last.h*60+last.m+90)%1440:23*60;rs.push({h:Math.floor(t/60),m:Math.round(t%60/5)*5%60,name:'NEW DJ'});luWrite(rs);renderLineup()});
+$('p80').addEventListener('click',()=>{S.paper=80;fillForm();render(true)});
+$('p58').addEventListener('click',()=>{S.paper=58;fillForm();render(true)});
+$('pmT').addEventListener('click',()=>{S.pm='thermal';fillForm();render(false)});
+$('pmC').addEventListener('click',()=>{S.pm='color';fillForm();render(false)});
+window.addEventListener('resize',fit);
+
+let framed=true; try{framed=window.top!==window.self}catch(e){framed=true}
+if(!framed){ $('b-print').hidden=false; $('b-print').addEventListener('click',()=>{render(false,true);window.print();render(false,false)}); }
+else { $('printnote').hidden=false; }
+
+initWheels(); renderGenres(); fillForm(); render(true);
+if(document.fonts&&document.fonts.ready) document.fonts.ready.then(()=>fit());
+})();
+</script>
+
+</body></html>
